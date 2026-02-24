@@ -1,0 +1,958 @@
+﻿ using UnityEngine;
+using UnityEngine.SceneManagement;
+#if ENABLE_INPUT_SYSTEM 
+using UnityEngine.InputSystem;
+#endif
+
+/* Note: animations are called via the controller for both the character and capsule using animator null checks
+ */
+
+namespace StarterAssets
+{
+    [RequireComponent(typeof(CharacterController))]
+#if ENABLE_INPUT_SYSTEM 
+    [RequireComponent(typeof(PlayerInput))]
+#endif
+    public class ThirdPersonController : MonoBehaviour
+    {
+        [Header("Player")]
+        [Tooltip("Move speed of the character in m/s")]
+        public float MoveSpeed = 2.0f;
+
+        [Tooltip("Sprint speed of the character in m/s")]
+        public float SprintSpeed = 5.335f;
+
+        [Tooltip("How fast the character turns to face movement direction")]
+        [Range(0.0f, 0.3f)]
+        public float RotationSmoothTime = 0.12f;
+
+        [Tooltip("Acceleration and deceleration")]
+        public float SpeedChangeRate = 10.0f;
+
+        public AudioClip LandingAudioClip;
+        public AudioClip[] FootstepAudioClips;
+        [Range(0, 1)] public float FootstepAudioVolume = 0.5f;
+
+        [Space(10)]
+        [Tooltip("The height the player can jump")]
+        public float JumpHeight = 1.2f;
+
+        [Tooltip("The character uses its own gravity value. The engine default is -9.81f")]
+        public float Gravity = -15.0f;
+
+        [Space(10)]
+        [Tooltip("Time required to pass before being able to jump again. Set to 0f to instantly jump again")]
+        public float JumpTimeout = 0.50f;
+
+        [Tooltip("Time required to pass before entering the fall state. Useful for walking down stairs")]
+        public float FallTimeout = 0.15f;
+
+        [Header("Attack")]
+        [Tooltip("Portée du coup de poing")]
+        public float PunchRange = 2.0f; // doit correspondre au highlightRange des arbres
+        [Tooltip("Dégâts infligés par coup")]
+        public int PunchDamage = 1;
+        [Tooltip("Portée pour casser un rocher avec E")]
+        public float RockBreakRange = 2.5f;
+        [Tooltip("Dégâts infligés au rocher avec E")]
+        public int RockDamage = 1;
+
+        [Header("Stats")]
+        [Tooltip("Nombre d'arbres détruits par ce personnage")]
+        [SerializeField] private int _treesDestroyed;
+        public int TreesDestroyed => _treesDestroyed;
+        [Tooltip("Nombre de rochers détruits par ce personnage")]
+        [SerializeField] private int _rocksDestroyed;
+        public int RocksDestroyed => _rocksDestroyed;
+        public bool IsGoingHome => _isGoingHome;
+        public bool HasReachedHome => _hasReachedHome;
+        public bool IsReturningToStart => _isReturningToStart;
+
+        [Header("Retour Maison")]
+        [Tooltip("Nombre d'arbres à détruire avant d'aller vers Cube2maison")]
+        public int TreesToGoHome = 3;
+        [Tooltip("Nom de l'objet cible dans la scène")]
+        public string HomeTargetName = "Cube2maison";
+        [Tooltip("Objet Cube2maison à masquer quand House A apparaît")]
+        public GameObject HomeMarkerToHide;
+        [Tooltip("Distance d'arrêt autour de la cible")]
+        public float HomeStoppingDistance = 1.5f;
+
+        [Header("House A")]
+        [Tooltip("Objet House A à afficher quand le perso atteint Cube2maison")]
+        public GameObject HouseAToShow;
+        [Tooltip("Nombre de branches utilisées pour construire House A")]
+        public int HouseBuildCost = 3;
+        [Tooltip("Nom de House A si la référence directe n'est pas assignée")]
+        public string HouseAName = "House A";
+        [Tooltip("Masquer House A au démarrage")]
+        public bool HideHouseAAtStart = true;
+
+        [Header("CampFire")]
+        [Tooltip("Nom du marqueur pour construire le feu")]
+        public string FireTargetName = "Cube2feu";
+        [Tooltip("Objet Cube2feu à masquer quand le feu apparaît")]
+        public GameObject FireMarkerToHide;
+        [Tooltip("Distance d'activation autour de Cube2feu")]
+        public float FireBuildDistance = 1.5f;
+        [Tooltip("Objet CampFire à afficher quand le perso arrive sur Cube2feu")]
+        public GameObject CampFireToShow;
+        [Tooltip("Nombre de branches utilisées pour construire CampFire")]
+        public int CampFireBuildCost = 2;
+        [Tooltip("Nom de CampFire si la référence directe n'est pas assignée")]
+        public string CampFireName = "CampFire";
+        [Tooltip("Masquer CampFire au démarrage")]
+        public bool HideCampFireAtStart = true;
+
+        [Header("Well")]
+        [Tooltip("Nom du marqueur pour construire le puits")]
+        public string WellTargetName = "Cube2puits";
+        [Tooltip("Objet Cube2puits à masquer quand le puits apparaît")]
+        public GameObject WellMarkerToHide;
+        [Tooltip("Distance d'activation autour de Cube2puits")]
+        public float WellBuildDistance = 1.5f;
+        [Tooltip("Objet well à afficher quand le perso arrive sur Cube2puits")]
+        public GameObject WellToShow;
+        [Tooltip("Nombre de rocks utilisés pour construire le puits")]
+        public int WellBuildCost = 4;
+        [Tooltip("Nom de well si la référence directe n'est pas assignée")]
+        public string WellName = "well";
+        [Tooltip("Masquer well au démarrage")]
+        public bool HideWellAtStart = true;
+
+        [Header("Player Grounded")]
+        [Tooltip("If the character is grounded or not. Not part of the CharacterController built in grounded check")]
+        public bool Grounded = true;
+
+        [Tooltip("Useful for rough ground")]
+        public float GroundedOffset = -0.14f;
+
+        [Tooltip("The radius of the grounded check. Should match the radius of the CharacterController")]
+        public float GroundedRadius = 0.28f;
+
+        [Tooltip("What layers the character uses as ground")]
+        public LayerMask GroundLayers;
+
+        [Header("Cinemachine")]
+        [Tooltip("The follow target set in the Cinemachine Virtual Camera that the camera will follow")]
+        public GameObject CinemachineCameraTarget;
+
+        [Tooltip("How far in degrees can you move the camera up")]
+        public float TopClamp = 70.0f;
+
+        [Tooltip("How far in degrees can you move the camera down")]
+        public float BottomClamp = -30.0f;
+
+        [Tooltip("Additional degress to override the camera. Useful for fine tuning camera position when locked")]
+        public float CameraAngleOverride = 0.0f;
+
+        [Tooltip("For locking the camera position on all axis")]
+        public bool LockCameraPosition = false;
+
+        // cinemachine
+        private float _cinemachineTargetYaw;
+        private float _cinemachineTargetPitch;
+
+        // player
+        private float _speed;
+        private float _animationBlend;
+        private float _targetRotation = 0.0f;
+        private float _rotationVelocity;
+        private float _verticalVelocity;
+        private float _terminalVelocity = 53.0f;
+
+        // timeout deltatime
+        private float _jumpTimeoutDelta;
+        private float _fallTimeoutDelta;
+
+        // animation IDs
+        private int _animIDSpeed;
+        private int _animIDGrounded;
+        private int _animIDJump;
+        private int _animIDFreeFall;
+        private int _animIDMotionSpeed;
+        private int _animIDPunch;
+
+#if ENABLE_INPUT_SYSTEM 
+        private PlayerInput _playerInput;
+#endif
+        private Animator _animator;
+        private CharacterController _controller;
+        private StarterAssetsInputs _input;
+        private GameObject _mainCamera;
+
+        private const float _threshold = 0.01f;
+
+        private bool _hasAnimator;
+        private bool _isGoingHome;
+        private bool _hasReachedHome;
+        private bool _isReturningToStart;
+        private Transform _homeTarget;
+        private Transform _fireTarget;
+        private Transform _wellTarget;
+        private AutoTreeChopper _autoTreeChopper;
+        private bool _houseShown;
+        private bool _campFireShown;
+        private bool _wellShown;
+        private Vector3 _startPosition;
+        private Quaternion _startRotation;
+
+        private bool IsCurrentDeviceMouse
+        {
+            get
+            {
+#if ENABLE_INPUT_SYSTEM
+                return _playerInput.currentControlScheme == "KeyboardMouse";
+#else
+				return false;
+#endif
+            }
+        }
+
+
+        private void Awake()
+        {
+            // get a reference to our main camera
+            if (_mainCamera == null)
+            {
+                _mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
+            }
+        }
+
+        private void Start()
+        {
+            _cinemachineTargetYaw = CinemachineCameraTarget.transform.rotation.eulerAngles.y;
+            
+            _hasAnimator = TryGetComponent(out _animator);
+            _controller = GetComponent<CharacterController>();
+            _input = GetComponent<StarterAssetsInputs>();
+            _autoTreeChopper = GetComponent<AutoTreeChopper>();
+#if ENABLE_INPUT_SYSTEM 
+            _playerInput = GetComponent<PlayerInput>();
+#else
+			Debug.LogError( "Starter Assets package is missing dependencies. Please use Tools/Starter Assets/Reinstall Dependencies to fix it");
+#endif
+
+            AssignAnimationIDs();
+            ResolveHouseAReference();
+            ResolveCampFireReference();
+            ResolveWellReference();
+            if (HideHouseAAtStart && HouseAToShow != null)
+            {
+                HouseAToShow.SetActive(false);
+            }
+            if (HideCampFireAtStart && CampFireToShow != null)
+            {
+                CampFireToShow.SetActive(false);
+            }
+            if (HideWellAtStart && WellToShow != null)
+            {
+                WellToShow.SetActive(false);
+            }
+
+            _startPosition = transform.position;
+            _startRotation = transform.rotation;
+
+            // reset our timeouts on start
+            _jumpTimeoutDelta = JumpTimeout;
+            _fallTimeoutDelta = FallTimeout;
+        }
+
+        private void Update()
+        {
+            _hasAnimator = TryGetComponent(out _animator);
+            CheckHouseBuildTrigger();
+            CheckCampFireBuildTrigger();
+            CheckWellBuildTrigger();
+
+            if (_isGoingHome)
+            {
+                GroundedCheck();
+                JumpAndGravity();
+                MoveToHomeTarget();
+                return;
+            }
+
+            if (_isReturningToStart)
+            {
+                GroundedCheck();
+                JumpAndGravity();
+                MoveBackToStartPoint();
+                return;
+            }
+
+            JumpAndGravity();
+            GroundedCheck();
+            BreakRockInput();
+            Move();
+            Punch();
+        }
+
+        private void LateUpdate()
+        {
+            CameraRotation();
+        }
+
+        private void AssignAnimationIDs()
+        {
+            _animIDSpeed = Animator.StringToHash("Speed");
+            _animIDGrounded = Animator.StringToHash("Grounded");
+            _animIDJump = Animator.StringToHash("Jump");
+            _animIDFreeFall = Animator.StringToHash("FreeFall");
+            _animIDMotionSpeed = Animator.StringToHash("MotionSpeed");
+            _animIDPunch = Animator.StringToHash("punchPlayer");
+        }
+
+        private void GroundedCheck()
+        {
+            // set sphere position, with offset
+            Vector3 spherePosition = new Vector3(transform.position.x, transform.position.y - GroundedOffset,
+                transform.position.z);
+            Grounded = Physics.CheckSphere(spherePosition, GroundedRadius, GroundLayers,
+                QueryTriggerInteraction.Ignore);
+
+            // update animator if using character
+            if (_hasAnimator)
+            {
+                _animator.SetBool(_animIDGrounded, Grounded);
+            }
+        }
+
+        private void CameraRotation()
+        {
+            // if there is an input and camera position is not fixed
+            if (_input.look.sqrMagnitude >= _threshold && !LockCameraPosition)
+            {
+                //Don't multiply mouse input by Time.deltaTime;
+                float deltaTimeMultiplier = IsCurrentDeviceMouse ? 1.0f : Time.deltaTime;
+
+                _cinemachineTargetYaw += _input.look.x * deltaTimeMultiplier;
+                _cinemachineTargetPitch += _input.look.y * deltaTimeMultiplier;
+            }
+
+            // clamp our rotations so our values are limited 360 degrees
+            _cinemachineTargetYaw = ClampAngle(_cinemachineTargetYaw, float.MinValue, float.MaxValue);
+            _cinemachineTargetPitch = ClampAngle(_cinemachineTargetPitch, BottomClamp, TopClamp);
+
+            // Cinemachine will follow this target
+            CinemachineCameraTarget.transform.rotation = Quaternion.Euler(_cinemachineTargetPitch + CameraAngleOverride,
+                _cinemachineTargetYaw, 0.0f);
+        }
+
+        private void Move()
+        {
+            // set target speed based on move speed, sprint speed and if sprint is pressed
+            float targetSpeed = _input.sprint ? SprintSpeed : MoveSpeed;
+
+            // a simplistic acceleration and deceleration designed to be easy to remove, replace, or iterate upon
+
+            // note: Vector2's == operator uses approximation so is not floating point error prone, and is cheaper than magnitude
+            // if there is no input, set the target speed to 0
+            if (_input.move == Vector2.zero) targetSpeed = 0.0f;
+
+            // a reference to the players current horizontal velocity
+            float currentHorizontalSpeed = new Vector3(_controller.velocity.x, 0.0f, _controller.velocity.z).magnitude;
+
+            float speedOffset = 0.1f;
+            float inputMagnitude = _input.analogMovement ? _input.move.magnitude : 1f;
+
+            // accelerate or decelerate to target speed
+            if (currentHorizontalSpeed < targetSpeed - speedOffset ||
+                currentHorizontalSpeed > targetSpeed + speedOffset)
+            {
+                // creates curved result rather than a linear one giving a more organic speed change
+                // note T in Lerp is clamped, so we don't need to clamp our speed
+                _speed = Mathf.Lerp(currentHorizontalSpeed, targetSpeed * inputMagnitude,
+                    Time.deltaTime * SpeedChangeRate);
+
+                // round speed to 3 decimal places
+                _speed = Mathf.Round(_speed * 1000f) / 1000f;
+            }
+            else
+            {
+                _speed = targetSpeed;
+            }
+
+            _animationBlend = Mathf.Lerp(_animationBlend, targetSpeed, Time.deltaTime * SpeedChangeRate);
+            if (_animationBlend < 0.01f) _animationBlend = 0f;
+
+            // normalise input direction
+            Vector3 inputDirection = new Vector3(_input.move.x, 0.0f, _input.move.y).normalized;
+
+            // note: Vector2's != operator uses approximation so is not floating point error prone, and is cheaper than magnitude
+            // if there is a move input rotate player when the player is moving
+            if (_input.move != Vector2.zero)
+            {
+                _targetRotation = Mathf.Atan2(inputDirection.x, inputDirection.z) * Mathf.Rad2Deg +
+                                  _mainCamera.transform.eulerAngles.y;
+                float rotation = Mathf.SmoothDampAngle(transform.eulerAngles.y, _targetRotation, ref _rotationVelocity,
+                    RotationSmoothTime);
+
+                // rotate to face input direction relative to camera position
+                transform.rotation = Quaternion.Euler(0.0f, rotation, 0.0f);
+            }
+
+
+            Vector3 targetDirection = Quaternion.Euler(0.0f, _targetRotation, 0.0f) * Vector3.forward;
+
+            // move the player
+            _controller.Move(targetDirection.normalized * (_speed * Time.deltaTime) +
+                             new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+
+            // update animator if using character
+            if (_hasAnimator)
+            {
+                _animator.SetFloat(_animIDSpeed, _animationBlend);
+                _animator.SetFloat(_animIDMotionSpeed, inputMagnitude);
+            }
+        }
+
+        private void JumpAndGravity()
+        {
+            if (Grounded)
+            {
+                // reset the fall timeout timer
+                _fallTimeoutDelta = FallTimeout;
+
+                // update animator if using character
+                if (_hasAnimator)
+                {
+                    _animator.SetBool(_animIDJump, false);
+                    _animator.SetBool(_animIDFreeFall, false);
+                }
+
+                // stop our velocity dropping infinitely when grounded
+                if (_verticalVelocity < 0.0f)
+                {
+                    _verticalVelocity = -2f;
+                }
+
+                // Jump
+                if (_input.jump && _jumpTimeoutDelta <= 0.0f)
+                {
+                    // the square root of H * -2 * G = how much velocity needed to reach desired height
+                    _verticalVelocity = Mathf.Sqrt(JumpHeight * -2f * Gravity);
+
+                    // update animator if using character
+                    if (_hasAnimator)
+                    {
+                        _animator.SetBool(_animIDJump, true);
+                    }
+                }
+
+                // jump timeout
+                if (_jumpTimeoutDelta >= 0.0f)
+                {
+                    _jumpTimeoutDelta -= Time.deltaTime;
+                }
+            }
+            else
+            {
+                // reset the jump timeout timer
+                _jumpTimeoutDelta = JumpTimeout;
+
+                // fall timeout
+                if (_fallTimeoutDelta >= 0.0f)
+                {
+                    _fallTimeoutDelta -= Time.deltaTime;
+                }
+                else
+                {
+                    // update animator if using character
+                    if (_hasAnimator)
+                    {
+                        _animator.SetBool(_animIDFreeFall, true);
+                    }
+                }
+
+                // if we are not grounded, do not jump
+                _input.jump = false;
+            }
+
+            // apply gravity over time if under terminal (multiply by delta time twice to linearly speed up over time)
+            if (_verticalVelocity < _terminalVelocity)
+            {
+                _verticalVelocity += Gravity * Time.deltaTime;
+            }
+        }
+
+        private void Punch()
+        {
+            if (_input.punch)
+            {
+                _input.punch = false;
+                if (_hasAnimator)
+                {
+                    _animator.SetTrigger(_animIDPunch);
+                }
+
+                // Détection de l'arbre le plus proche dans le rayon PunchRange
+                Collider[] hits = Physics.OverlapSphere(transform.position, PunchRange);
+                float closestDist = float.MaxValue;
+                TreeHealth closestTree = null;
+                foreach (Collider col in hits)
+                {
+                    TreeHealth tree = col.GetComponentInParent<TreeHealth>();
+                    if (tree != null)
+                    {
+                        float dist = Vector3.Distance(transform.position, tree.transform.position);
+                        if (dist < closestDist)
+                        {
+                            closestDist = dist;
+                            closestTree = tree;
+                        }
+                    }
+                }
+                if (closestTree != null)
+                {
+                    closestTree.TakeDamage(PunchDamage, gameObject);
+                }
+            }
+        }
+
+        public void OnTreeDestroyedByPlayer()
+        {
+            _treesDestroyed++;
+        }
+
+        public void OnRockDestroyedByPlayer()
+        {
+            _rocksDestroyed++;
+        }
+
+        private void BreakRockInput()
+        {
+#if ENABLE_INPUT_SYSTEM
+            bool ePressedThisFrame = Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
+#else
+            bool ePressedThisFrame = Input.GetKeyDown(KeyCode.E);
+#endif
+            if (!ePressedThisFrame) return;
+
+            Collider[] hits = Physics.OverlapSphere(transform.position, RockBreakRange);
+            float closestDist = float.MaxValue;
+            RockHealth closestRock = null;
+            foreach (Collider col in hits)
+            {
+                RockHealth rock = col.GetComponentInParent<RockHealth>();
+                if (rock != null)
+                {
+                    float dist = Vector3.Distance(transform.position, rock.transform.position);
+                    if (dist < closestDist)
+                    {
+                        closestDist = dist;
+                        closestRock = rock;
+                    }
+                }
+            }
+
+            if (closestRock != null)
+            {
+                if (_hasAnimator)
+                {
+                    _animator.SetTrigger(_animIDPunch);
+                }
+                closestRock.TakeDamage(RockDamage, gameObject);
+            }
+        }
+
+        public void StartGoHome(bool stopAutoChopper = true)
+        {
+            BeginGoHome(stopAutoChopper);
+        }
+
+        private void BeginGoHome(bool stopAutoChopper)
+        {
+            if (_homeTarget == null)
+            {
+                GameObject targetObject = GameObject.Find(HomeTargetName);
+                if (targetObject != null)
+                {
+                    _homeTarget = targetObject.transform;
+                    if (HomeMarkerToHide == null)
+                    {
+                        HomeMarkerToHide = targetObject;
+                    }
+                }
+            }
+
+            if (_homeTarget == null)
+            {
+                Debug.LogWarning($"[ThirdPersonController] Cible '{HomeTargetName}' introuvable.");
+                return;
+            }
+
+            if (stopAutoChopper && _autoTreeChopper != null && _autoTreeChopper.enabled)
+            {
+                _autoTreeChopper.ForceStop();
+            }
+
+            enabled = true;
+            _isGoingHome = true;
+            _isReturningToStart = false;
+            _hasReachedHome = false;
+            _input.move = Vector2.zero;
+            _input.sprint = false;
+            _input.punch = false;
+            Debug.Log("[ThirdPersonController] 3 arbres détruits: déplacement vers Cube2maison.");
+        }
+
+        private void MoveToHomeTarget()
+        {
+            if (_homeTarget == null)
+            {
+                _isGoingHome = false;
+                return;
+            }
+
+            Vector3 toTarget = _homeTarget.position - transform.position;
+            toTarget.y = 0f;
+            float distance = toTarget.magnitude;
+
+            if (distance <= HomeStoppingDistance)
+            {
+                _isGoingHome = false;
+                _hasReachedHome = true;
+                if (_treesDestroyed >= TreesToGoHome)
+                {
+                    ShowHouseA();
+                }
+                if (_hasAnimator)
+                {
+                    _animator.SetFloat(_animIDSpeed, 0f);
+                    _animator.SetFloat(_animIDMotionSpeed, 0f);
+                }
+                return;
+            }
+
+            Vector3 direction = toTarget.normalized;
+            Quaternion targetRotation = Quaternion.LookRotation(direction);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Time.deltaTime * 10f);
+
+            Vector3 move = direction * (MoveSpeed * Time.deltaTime)
+                         + Vector3.up * _verticalVelocity * Time.deltaTime;
+            _controller.Move(move);
+
+            if (_hasAnimator)
+            {
+                _animator.SetFloat(_animIDSpeed, MoveSpeed);
+                _animator.SetFloat(_animIDMotionSpeed, 1f);
+            }
+        }
+
+        private void ShowHouseA()
+        {
+            if (_houseShown) return;
+            if (_treesDestroyed < HouseBuildCost)
+            {
+                Debug.LogWarning("[ThirdPersonController] Pas assez de branches pour construire House A.");
+                return;
+            }
+
+            ResolveHouseAReference();
+            if (HouseAToShow == null)
+            {
+                Debug.LogWarning($"[ThirdPersonController] Objet '{HouseAName}' introuvable pour affichage.");
+                return;
+            }
+
+            HouseAToShow.SetActive(true);
+            if (HomeMarkerToHide == null && _homeTarget != null)
+            {
+                HomeMarkerToHide = _homeTarget.gameObject;
+            }
+            if (HomeMarkerToHide != null)
+            {
+                HomeMarkerToHide.SetActive(false);
+            }
+            _treesDestroyed = Mathf.Max(0, _treesDestroyed - HouseBuildCost);
+            _houseShown = true;
+            _isGoingHome = false;
+            _isReturningToStart = true;
+            Debug.Log("[ThirdPersonController] House A affichée.");
+        }
+
+        private void MoveBackToStartPoint()
+        {
+            Vector3 toStart = _startPosition - transform.position;
+            toStart.y = 0f;
+            float distance = toStart.magnitude;
+
+            if (distance <= HomeStoppingDistance)
+            {
+                _isReturningToStart = false;
+                transform.rotation = _startRotation;
+                if (_hasAnimator)
+                {
+                    _animator.SetFloat(_animIDSpeed, 0f);
+                    _animator.SetFloat(_animIDMotionSpeed, 0f);
+                }
+                Debug.Log("[ThirdPersonController] Retour au point de depart termine.");
+                return;
+            }
+
+            Vector3 direction = toStart.normalized;
+            Quaternion targetRotation = Quaternion.LookRotation(direction);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Time.deltaTime * 10f);
+
+            Vector3 move = direction * (MoveSpeed * Time.deltaTime)
+                         + Vector3.up * _verticalVelocity * Time.deltaTime;
+            _controller.Move(move);
+
+            if (_hasAnimator)
+            {
+                _animator.SetFloat(_animIDSpeed, MoveSpeed);
+                _animator.SetFloat(_animIDMotionSpeed, 1f);
+            }
+        }
+
+        private void ResolveHouseAReference()
+        {
+            if (HouseAToShow != null) return;
+
+            Scene activeScene = SceneManager.GetActiveScene();
+            GameObject[] roots = activeScene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                Transform found = FindChildRecursiveByName(roots[i].transform, HouseAName);
+                if (found != null)
+                {
+                    HouseAToShow = found.gameObject;
+                    return;
+                }
+            }
+        }
+
+        private void CheckHouseBuildTrigger()
+        {
+            if (_houseShown) return;
+            if (_treesDestroyed < TreesToGoHome) return;
+
+            if (_homeTarget == null)
+            {
+                GameObject homeTargetObject = GameObject.Find(HomeTargetName);
+                if (homeTargetObject != null)
+                {
+                    _homeTarget = homeTargetObject.transform;
+                    if (HomeMarkerToHide == null)
+                    {
+                        HomeMarkerToHide = homeTargetObject;
+                    }
+                }
+            }
+
+            if (_homeTarget == null) return;
+
+            Vector3 toHome = _homeTarget.position - transform.position;
+            toHome.y = 0f;
+            if (toHome.magnitude <= HomeStoppingDistance)
+            {
+                _hasReachedHome = true;
+                ShowHouseA();
+            }
+        }
+
+        private void CheckCampFireBuildTrigger()
+        {
+            if (_campFireShown) return;
+
+            if (_fireTarget == null)
+            {
+                GameObject fireTargetObject = GameObject.Find(FireTargetName);
+                if (fireTargetObject != null)
+                {
+                    _fireTarget = fireTargetObject.transform;
+                    if (FireMarkerToHide == null)
+                    {
+                        FireMarkerToHide = fireTargetObject;
+                    }
+                }
+            }
+
+            if (_fireTarget == null) return;
+
+            Vector3 toTarget = _fireTarget.position - transform.position;
+            toTarget.y = 0f;
+            if (toTarget.magnitude <= FireBuildDistance)
+            {
+                ShowCampFire();
+            }
+        }
+
+        private void ShowCampFire()
+        {
+            if (_campFireShown) return;
+            if (_treesDestroyed < CampFireBuildCost)
+            {
+                Debug.LogWarning("[ThirdPersonController] Pas assez de branches pour construire CampFire.");
+                return;
+            }
+
+            ResolveCampFireReference();
+            if (CampFireToShow == null)
+            {
+                Debug.LogWarning($"[ThirdPersonController] Objet '{CampFireName}' introuvable pour affichage.");
+                return;
+            }
+
+            CampFireToShow.SetActive(true);
+            if (FireMarkerToHide == null && _fireTarget != null)
+            {
+                FireMarkerToHide = _fireTarget.gameObject;
+            }
+            if (FireMarkerToHide != null)
+            {
+                FireMarkerToHide.SetActive(false);
+            }
+            _treesDestroyed = Mathf.Max(0, _treesDestroyed - CampFireBuildCost);
+            _campFireShown = true;
+            Debug.Log("[ThirdPersonController] CampFire affiché.");
+        }
+
+        private void CheckWellBuildTrigger()
+        {
+            if (_wellShown) return;
+            if (_rocksDestroyed < WellBuildCost) return;
+
+            if (_wellTarget == null)
+            {
+                GameObject wellTargetObject = GameObject.Find(WellTargetName);
+                if (wellTargetObject != null)
+                {
+                    _wellTarget = wellTargetObject.transform;
+                    if (WellMarkerToHide == null)
+                    {
+                        WellMarkerToHide = wellTargetObject;
+                    }
+                }
+            }
+
+            if (_wellTarget == null) return;
+
+            Vector3 toTarget = _wellTarget.position - transform.position;
+            toTarget.y = 0f;
+            if (toTarget.magnitude <= WellBuildDistance)
+            {
+                ShowWell();
+            }
+        }
+
+        private void ShowWell()
+        {
+            if (_wellShown) return;
+            if (_rocksDestroyed < WellBuildCost)
+            {
+                Debug.LogWarning("[ThirdPersonController] Pas assez de rocks pour construire le puits.");
+                return;
+            }
+
+            ResolveWellReference();
+            if (WellToShow == null)
+            {
+                Debug.LogWarning($"[ThirdPersonController] Objet '{WellName}' introuvable pour affichage.");
+                return;
+            }
+
+            WellToShow.SetActive(true);
+            if (WellMarkerToHide == null && _wellTarget != null)
+            {
+                WellMarkerToHide = _wellTarget.gameObject;
+            }
+            if (WellMarkerToHide != null)
+            {
+                WellMarkerToHide.SetActive(false);
+            }
+            _rocksDestroyed = Mathf.Max(0, _rocksDestroyed - WellBuildCost);
+            _wellShown = true;
+            Debug.Log("[ThirdPersonController] Puits affiché.");
+        }
+
+        private void ResolveWellReference()
+        {
+            if (WellToShow != null) return;
+
+            Scene activeScene = SceneManager.GetActiveScene();
+            GameObject[] roots = activeScene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                Transform found = FindChildRecursiveByName(roots[i].transform, WellName);
+                if (found != null)
+                {
+                    WellToShow = found.gameObject;
+                    return;
+                }
+            }
+        }
+
+        private void ResolveCampFireReference()
+        {
+            if (CampFireToShow != null) return;
+
+            Scene activeScene = SceneManager.GetActiveScene();
+            GameObject[] roots = activeScene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                Transform found = FindChildRecursiveByName(roots[i].transform, CampFireName);
+                if (found != null)
+                {
+                    CampFireToShow = found.gameObject;
+                    return;
+                }
+            }
+        }
+
+        private Transform FindChildRecursiveByName(Transform root, string targetName)
+        {
+            if (root.name == targetName) return root;
+
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform found = FindChildRecursiveByName(root.GetChild(i), targetName);
+                if (found != null) return found;
+            }
+
+            return null;
+        }
+
+        private static float ClampAngle(float lfAngle, float lfMin, float lfMax)
+        {
+            if (lfAngle < -360f) lfAngle += 360f;
+            if (lfAngle > 360f) lfAngle -= 360f;
+            return Mathf.Clamp(lfAngle, lfMin, lfMax);
+        }
+
+        private void OnDrawGizmosSelected()
+        {
+            Color transparentGreen = new Color(0.0f, 1.0f, 0.0f, 0.35f);
+            Color transparentRed = new Color(1.0f, 0.0f, 0.0f, 0.35f);
+
+            if (Grounded) Gizmos.color = transparentGreen;
+            else Gizmos.color = transparentRed;
+
+            // when selected, draw a gizmo in the position of, and matching radius of, the grounded collider
+            Gizmos.DrawSphere(
+                new Vector3(transform.position.x, transform.position.y - GroundedOffset, transform.position.z),
+                GroundedRadius);
+        }
+
+        private void OnFootstep(AnimationEvent animationEvent)
+        {
+            if (animationEvent.animatorClipInfo.weight > 0.5f)
+            {
+                if (FootstepAudioClips.Length > 0)
+                {
+                    var index = Random.Range(0, FootstepAudioClips.Length);
+                    AudioSource.PlayClipAtPoint(FootstepAudioClips[index], transform.TransformPoint(_controller.center), FootstepAudioVolume);
+                }
+            }
+        }
+
+        private void OnLand(AnimationEvent animationEvent)
+        {
+            if (animationEvent.animatorClipInfo.weight > 0.5f)
+            {
+                AudioSource.PlayClipAtPoint(LandingAudioClip, transform.TransformPoint(_controller.center), FootstepAudioVolume);
+            }
+        }
+    }
+}
