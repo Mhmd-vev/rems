@@ -77,6 +77,8 @@ namespace StarterAssets
         public GameObject HomeMarkerToHide;
         [Tooltip("Distance d'arrêt autour de la cible")]
         public float HomeStoppingDistance = 1.5f;
+        [Tooltip("Quand le perso arrive, le replacer exactement sur le centre XZ de Cube2maison")]
+        public bool SnapToHomeTargetOnArrival = true;
 
         [Header("House A")]
         [Tooltip("Objet House A à afficher quand le perso atteint Cube2maison")]
@@ -87,6 +89,20 @@ namespace StarterAssets
         public string HouseAName = "House A";
         [Tooltip("Masquer House A au démarrage")]
         public bool HideHouseAAtStart = true;
+        [Tooltip("Nombre minimum de personnages sur Cube2maison pour construire House A")]
+        public int MinPeopleAtHomeToBuildHouse = 2;
+        [Tooltip("Rayon autour de Cube2maison pour compter les personnages")]
+        public float HousePeopleCheckRadius = 1.8f;
+
+        [Header("Feature Toggles")]
+        [Tooltip("Force le masquage de toutes les constructions au demarrage")]
+        public bool ForceHideBuildingsAtStart = true;
+        [Tooltip("Activer la logique de construction de la maison")]
+        public bool EnableHouseBuild = true;
+        [Tooltip("Activer la logique de construction du feu")]
+        public bool EnableCampFireBuild = false;
+        [Tooltip("Activer la logique de construction du puits")]
+        public bool EnableWellBuild = false;
 
         [Header("CampFire")]
         [Tooltip("Nom du marqueur pour construire le feu")]
@@ -99,10 +115,18 @@ namespace StarterAssets
         public GameObject CampFireToShow;
         [Tooltip("Nombre de branches utilisées pour construire CampFire")]
         public int CampFireBuildCost = 2;
+        [Tooltip("Nombre de rochers utilises pour construire CampFire")]
+        public int CampFireRockCost = 2;
         [Tooltip("Nom de CampFire si la référence directe n'est pas assignée")]
         public string CampFireName = "CampFire";
         [Tooltip("Masquer CampFire au démarrage")]
         public bool HideCampFireAtStart = true;
+        [Tooltip("Nombre minimum de personnages sur Cube2feu pour construire CampFire")]
+        public int MinPeopleAtFireToBuildCampFire = 2;
+        [Tooltip("Rayon autour de Cube2feu pour compter les personnages")]
+        public float FirePeopleCheckRadius = 1.8f;
+        [Tooltip("Replacer exactement sur Cube2feu avant de tenter la construction")]
+        public bool SnapToFireTargetOnBuild = true;
 
         [Header("Well")]
         [Tooltip("Nom du marqueur pour construire le puits")]
@@ -237,15 +261,15 @@ namespace StarterAssets
             ResolveHouseAReference();
             ResolveCampFireReference();
             ResolveWellReference();
-            if (HideHouseAAtStart && HouseAToShow != null)
+            if (HouseAToShow != null && (ForceHideBuildingsAtStart || HideHouseAAtStart || !EnableHouseBuild))
             {
                 HouseAToShow.SetActive(false);
             }
-            if (HideCampFireAtStart && CampFireToShow != null)
+            if (CampFireToShow != null && (ForceHideBuildingsAtStart || HideCampFireAtStart || !EnableCampFireBuild))
             {
                 CampFireToShow.SetActive(false);
             }
-            if (HideWellAtStart && WellToShow != null)
+            if (WellToShow != null && (ForceHideBuildingsAtStart || HideWellAtStart || !EnableWellBuild))
             {
                 WellToShow.SetActive(false);
             }
@@ -261,9 +285,26 @@ namespace StarterAssets
         private void Update()
         {
             _hasAnimator = TryGetComponent(out _animator);
-            CheckHouseBuildTrigger();
-            CheckCampFireBuildTrigger();
-            CheckWellBuildTrigger();
+            if (_input == null)
+            {
+                _input = GetComponent<StarterAssetsInputs>();
+                if (_input == null)
+                {
+                    return;
+                }
+            }
+            if (EnableHouseBuild)
+            {
+                CheckHouseBuildTrigger();
+            }
+            if (EnableCampFireBuild)
+            {
+                CheckCampFireBuildTrigger();
+            }
+            if (EnableWellBuild)
+            {
+                CheckWellBuildTrigger();
+            }
 
             if (_isGoingHome)
             {
@@ -515,9 +556,113 @@ namespace StarterAssets
             _treesDestroyed++;
         }
 
+        public void AddWood(int amount)
+        {
+            if (amount <= 0) return;
+            _treesDestroyed += amount;
+        }
+
+        public int RemoveWood(int amount)
+        {
+            if (amount <= 0) return 0;
+            int removed = Mathf.Min(_treesDestroyed, amount);
+            _treesDestroyed -= removed;
+            return removed;
+        }
+
         public void OnRockDestroyedByPlayer()
         {
             _rocksDestroyed++;
+        }
+
+        public void AddRock(int amount)
+        {
+            if (amount <= 0) return;
+            _rocksDestroyed += amount;
+        }
+
+        public int RemoveRock(int amount)
+        {
+            if (amount <= 0) return 0;
+            int removed = Mathf.Min(_rocksDestroyed, amount);
+            _rocksDestroyed -= removed;
+            return removed;
+        }
+
+        public bool TryBuildCampFireAtFireTarget(bool snapToTarget = true)
+        {
+            if (!EnableCampFireBuild) return false;
+
+            if (_fireTarget == null)
+            {
+                GameObject fireTargetObject = GameObject.Find(FireTargetName);
+                if (fireTargetObject != null)
+                {
+                    _fireTarget = fireTargetObject.transform;
+                    if (FireMarkerToHide == null)
+                    {
+                        FireMarkerToHide = fireTargetObject;
+                    }
+                }
+            }
+
+            if (_fireTarget == null) return false;
+
+            if (snapToTarget && SnapToFireTargetOnBuild)
+            {
+                Vector3 snapped = transform.position;
+                snapped.x = _fireTarget.position.x;
+                snapped.z = _fireTarget.position.z;
+                transform.position = snapped;
+            }
+
+            Vector3 toTarget = _fireTarget.position - transform.position;
+            toTarget.y = 0f;
+            if (toTarget.magnitude > FireBuildDistance)
+            {
+                return false;
+            }
+
+            ShowCampFire();
+            return _campFireShown;
+        }
+
+        public bool TryBuildHouseAtHomeTarget(bool snapToTarget = true)
+        {
+            if (!EnableHouseBuild) return false;
+
+            if (_homeTarget == null)
+            {
+                GameObject homeTargetObject = GameObject.Find(HomeTargetName);
+                if (homeTargetObject != null)
+                {
+                    _homeTarget = homeTargetObject.transform;
+                    if (HomeMarkerToHide == null)
+                    {
+                        HomeMarkerToHide = homeTargetObject;
+                    }
+                }
+            }
+
+            if (_homeTarget == null) return false;
+
+            if (snapToTarget && SnapToHomeTargetOnArrival)
+            {
+                Vector3 snapped = transform.position;
+                snapped.x = _homeTarget.position.x;
+                snapped.z = _homeTarget.position.z;
+                transform.position = snapped;
+            }
+
+            Vector3 toHome = _homeTarget.position - transform.position;
+            toHome.y = 0f;
+            if (toHome.magnitude > HomeStoppingDistance)
+            {
+                return false;
+            }
+
+            ShowHouseA();
+            return _houseShown;
         }
 
         private void BreakRockInput()
@@ -563,6 +708,11 @@ namespace StarterAssets
 
         private void BeginGoHome(bool stopAutoChopper)
         {
+            if (_input == null)
+            {
+                _input = GetComponent<StarterAssetsInputs>();
+            }
+
             if (_homeTarget == null)
             {
                 GameObject targetObject = GameObject.Find(HomeTargetName);
@@ -591,9 +741,12 @@ namespace StarterAssets
             _isGoingHome = true;
             _isReturningToStart = false;
             _hasReachedHome = false;
-            _input.move = Vector2.zero;
-            _input.sprint = false;
-            _input.punch = false;
+            if (_input != null)
+            {
+                _input.move = Vector2.zero;
+                _input.sprint = false;
+                _input.punch = false;
+            }
             Debug.Log("[ThirdPersonController] 3 arbres détruits: déplacement vers Cube2maison.");
         }
 
@@ -611,9 +764,17 @@ namespace StarterAssets
 
             if (distance <= HomeStoppingDistance)
             {
+                if (SnapToHomeTargetOnArrival)
+                {
+                    Vector3 snapped = transform.position;
+                    snapped.x = _homeTarget.position.x;
+                    snapped.z = _homeTarget.position.z;
+                    transform.position = snapped;
+                }
+
                 _isGoingHome = false;
                 _hasReachedHome = true;
-                if (_treesDestroyed >= TreesToGoHome)
+                if (_treesDestroyed >= HouseBuildCost)
                 {
                     ShowHouseA();
                 }
@@ -642,10 +803,16 @@ namespace StarterAssets
 
         private void ShowHouseA()
         {
+            if (!EnableHouseBuild) return;
             if (_houseShown) return;
             if (_treesDestroyed < HouseBuildCost)
             {
                 Debug.LogWarning("[ThirdPersonController] Pas assez de branches pour construire House A.");
+                return;
+            }
+            if (!HasEnoughPeopleAtHomeForHouse())
+            {
+                Debug.Log($"[ThirdPersonController] Construction en attente: {MinPeopleAtHomeToBuildHouse} personnes minimum sur Cube2maison.");
                 return;
             }
 
@@ -670,6 +837,44 @@ namespace StarterAssets
             _isGoingHome = false;
             _isReturningToStart = true;
             Debug.Log("[ThirdPersonController] House A affichée.");
+        }
+
+        private bool HasEnoughPeopleAtHomeForHouse()
+        {
+            int required = Mathf.Max(1, MinPeopleAtHomeToBuildHouse);
+            if (required <= 1) return true;
+
+            if (_homeTarget == null)
+            {
+                GameObject homeTargetObject = GameObject.Find(HomeTargetName);
+                if (homeTargetObject != null)
+                {
+                    _homeTarget = homeTargetObject.transform;
+                }
+            }
+
+            if (_homeTarget == null) return false;
+
+            ThirdPersonController[] all = FindObjectsOfType<ThirdPersonController>();
+            int count = 0;
+            float radius = Mathf.Max(0.1f, HousePeopleCheckRadius);
+            for (int i = 0; i < all.Length; i++)
+            {
+                ThirdPersonController c = all[i];
+                if (c == null) continue;
+                Vector3 toHome = c.transform.position - _homeTarget.position;
+                toHome.y = 0f;
+                if (toHome.magnitude <= radius)
+                {
+                    count++;
+                    if (count >= required)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private void MoveBackToStartPoint()
@@ -726,7 +931,7 @@ namespace StarterAssets
         private void CheckHouseBuildTrigger()
         {
             if (_houseShown) return;
-            if (_treesDestroyed < TreesToGoHome) return;
+            if (_treesDestroyed < HouseBuildCost) return;
 
             if (_homeTarget == null)
             {
@@ -781,10 +986,21 @@ namespace StarterAssets
 
         private void ShowCampFire()
         {
+            if (!EnableCampFireBuild) return;
             if (_campFireShown) return;
             if (_treesDestroyed < CampFireBuildCost)
             {
                 Debug.LogWarning("[ThirdPersonController] Pas assez de branches pour construire CampFire.");
+                return;
+            }
+            if (_rocksDestroyed < CampFireRockCost)
+            {
+                Debug.LogWarning("[ThirdPersonController] Pas assez de rochers pour construire CampFire.");
+                return;
+            }
+            if (!HasEnoughPeopleAtFireForCampFire())
+            {
+                Debug.Log($"[ThirdPersonController] Construction feu en attente: {MinPeopleAtFireToBuildCampFire} personnes minimum sur Cube2feu.");
                 return;
             }
 
@@ -805,8 +1021,47 @@ namespace StarterAssets
                 FireMarkerToHide.SetActive(false);
             }
             _treesDestroyed = Mathf.Max(0, _treesDestroyed - CampFireBuildCost);
+            _rocksDestroyed = Mathf.Max(0, _rocksDestroyed - CampFireRockCost);
             _campFireShown = true;
             Debug.Log("[ThirdPersonController] CampFire affiché.");
+        }
+
+        private bool HasEnoughPeopleAtFireForCampFire()
+        {
+            int required = Mathf.Max(1, MinPeopleAtFireToBuildCampFire);
+            if (required <= 1) return true;
+
+            if (_fireTarget == null)
+            {
+                GameObject fireTargetObject = GameObject.Find(FireTargetName);
+                if (fireTargetObject != null)
+                {
+                    _fireTarget = fireTargetObject.transform;
+                }
+            }
+
+            if (_fireTarget == null) return false;
+
+            ThirdPersonController[] all = FindObjectsOfType<ThirdPersonController>();
+            int count = 0;
+            float radius = Mathf.Max(0.1f, FirePeopleCheckRadius);
+            for (int i = 0; i < all.Length; i++)
+            {
+                ThirdPersonController c = all[i];
+                if (c == null) continue;
+                Vector3 toFire = c.transform.position - _fireTarget.position;
+                toFire.y = 0f;
+                if (toFire.magnitude <= radius)
+                {
+                    count++;
+                    if (count >= required)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private void CheckWellBuildTrigger()
@@ -839,6 +1094,7 @@ namespace StarterAssets
 
         private void ShowWell()
         {
+            if (!EnableWellBuild) return;
             if (_wellShown) return;
             if (_rocksDestroyed < WellBuildCost)
             {
@@ -939,10 +1195,20 @@ namespace StarterAssets
         {
             if (animationEvent.animatorClipInfo.weight > 0.5f)
             {
-                if (FootstepAudioClips.Length > 0)
+                if (_controller == null)
+                {
+                    _controller = GetComponent<CharacterController>();
+                    if (_controller == null) return;
+                }
+
+                if (FootstepAudioClips != null && FootstepAudioClips.Length > 0)
                 {
                     var index = Random.Range(0, FootstepAudioClips.Length);
-                    AudioSource.PlayClipAtPoint(FootstepAudioClips[index], transform.TransformPoint(_controller.center), FootstepAudioVolume);
+                    AudioClip clip = FootstepAudioClips[index];
+                    if (clip != null)
+                    {
+                        AudioSource.PlayClipAtPoint(clip, transform.TransformPoint(_controller.center), FootstepAudioVolume);
+                    }
                 }
             }
         }
@@ -951,7 +1217,16 @@ namespace StarterAssets
         {
             if (animationEvent.animatorClipInfo.weight > 0.5f)
             {
-                AudioSource.PlayClipAtPoint(LandingAudioClip, transform.TransformPoint(_controller.center), FootstepAudioVolume);
+                if (_controller == null)
+                {
+                    _controller = GetComponent<CharacterController>();
+                    if (_controller == null) return;
+                }
+
+                if (LandingAudioClip != null)
+                {
+                    AudioSource.PlayClipAtPoint(LandingAudioClip, transform.TransformPoint(_controller.center), FootstepAudioVolume);
+                }
             }
         }
     }

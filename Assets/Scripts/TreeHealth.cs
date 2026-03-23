@@ -31,7 +31,11 @@ public class TreeHealth : MonoBehaviour
     private void Start()
     {
         _currentHP = maxHP;
-        _player = GameObject.FindGameObjectWithTag("Player").transform;
+        GameObject playerObject = GameObject.FindGameObjectWithTag("Player");
+        if (playerObject != null)
+        {
+            _player = playerObject.transform;
+        }
 
         // Sauvegarder les renderers et leurs couleurs d'origine
         _renderers = GetComponentsInChildren<Renderer>();
@@ -47,7 +51,15 @@ public class TreeHealth : MonoBehaviour
     private void Update()
     {
         if (_isDestroyed) return;
-        if (_player == null) return;
+        if (_player == null)
+        {
+            GameObject playerObject = GameObject.FindGameObjectWithTag("Player");
+            if (playerObject != null)
+            {
+                _player = playerObject.transform;
+            }
+            if (_player == null) return;
+        }
 
         float distance = Vector3.Distance(transform.position, _player.position);
 
