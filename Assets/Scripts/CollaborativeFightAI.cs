@@ -32,7 +32,7 @@ public class CollaborativeFightAI : MonoBehaviour
     [Tooltip("Texte du message de victoire.")]
     public TMP_Text victoryText;
     [Tooltip("Message affiché à la victoire.")]
-    public string victoryMessage = "VICTOIRE !\nLes loups ont été repoussés !";
+    public string victoryMessage = "BRAVO !\nJEU FINI — LOUPS MORTS !";
 
     private List<WolfHealth> _activeWolves = new List<WolfHealth>();
     private bool _fightStarted = false;
