@@ -1,4 +1,4 @@
-﻿ using UnityEngine;
+﻿﻿ using UnityEngine;
 using UnityEngine.SceneManagement;
 #if ENABLE_INPUT_SYSTEM 
 using UnityEngine.InputSystem;
@@ -57,6 +57,19 @@ namespace StarterAssets
         [Tooltip("Dégâts infligés au rocher avec E")]
         public int RockDamage = 1;
 
+        [Header("Hunger & Fishing")]
+        [Tooltip("Niveau maximum de faim")]
+        public float MaxHunger = 100f;
+        [Tooltip("Vitesse à laquelle la faim baisse par seconde")]
+        public float HungerDepletionRate = 1f;
+        [Tooltip("Portée pour attraper un poisson")]
+        public float FishCatchRange = 2.5f;
+        
+        [SerializeField] private float _currentHunger;
+        public float CurrentHunger => _currentHunger;
+        [SerializeField] private int _fishesCaught;
+        public int FishesCaught => _fishesCaught;
+
         [Header("Stats")]
         [Tooltip("Nombre d'arbres détruits par ce personnage")]
         [SerializeField] private int _treesDestroyed;
@@ -64,21 +77,36 @@ namespace StarterAssets
         [Tooltip("Nombre de rochers détruits par ce personnage")]
         [SerializeField] private int _rocksDestroyed;
         public int RocksDestroyed => _rocksDestroyed;
+        [Tooltip("Total d'arbres recoltes depuis le debut de la partie (ne diminue pas).")]
+        [SerializeField] private int _totalTreesCollected;
+        public int TotalTreesCollected => _totalTreesCollected;
+        [Tooltip("Total de rochers recoltes depuis le debut de la partie (ne diminue pas).")]
+        [SerializeField] private int _totalRocksCollected;
+        public int TotalRocksCollected => _totalRocksCollected;
         public bool IsGoingHome => _isGoingHome;
         public bool HasReachedHome => _hasReachedHome;
         public bool IsReturningToStart => _isReturningToStart;
+        public bool IsHouseBuilt => HouseAToShow != null && HouseAToShow.activeInHierarchy;
+        public bool IsCampFireBuilt => CampFireToShow != null && CampFireToShow.activeInHierarchy;
+        public bool IsWellBuilt => WellToShow != null && WellToShow.activeInHierarchy;
 
         [Header("Retour Maison")]
         [Tooltip("Nombre d'arbres à détruire avant d'aller vers Cube2maison")]
         public int TreesToGoHome = 3;
         [Tooltip("Nom de l'objet cible dans la scène")]
         public string HomeTargetName = "Cube2maison";
+        [Tooltip("Reference directe de la cible maison (recommande).")]
+        public Transform HomeTargetTransform;
         [Tooltip("Objet Cube2maison à masquer quand House A apparaît")]
         public GameObject HomeMarkerToHide;
         [Tooltip("Distance d'arrêt autour de la cible")]
         public float HomeStoppingDistance = 1.5f;
         [Tooltip("Quand le perso arrive, le replacer exactement sur le centre XZ de Cube2maison")]
         public bool SnapToHomeTargetOnArrival = true;
+        [Tooltip("Distance max autorisee vers la cible maison (securite anti sortie de map).")]
+        public float MaxAllowedHomeTargetDistance = 120f;
+        [Tooltip("Distance max d'un snap instantane (anti teleports anormaux).")]
+        public float MaxSnapDistance = 25f;
 
         [Header("House A")]
         [Tooltip("Objet House A à afficher quand le perso atteint Cube2maison")]
@@ -89,8 +117,8 @@ namespace StarterAssets
         public string HouseAName = "House A";
         [Tooltip("Masquer House A au démarrage")]
         public bool HideHouseAAtStart = true;
-        [Tooltip("Nombre minimum de personnages sur Cube2maison pour construire House A")]
-        public int MinPeopleAtHomeToBuildHouse = 2;
+        [Tooltip("Mode solo: toujours 1 personnage requis")]
+        public int MinPeopleAtHomeToBuildHouse = 1;
         [Tooltip("Rayon autour de Cube2maison pour compter les personnages")]
         public float HousePeopleCheckRadius = 1.8f;
 
@@ -121,8 +149,8 @@ namespace StarterAssets
         public string CampFireName = "CampFire";
         [Tooltip("Masquer CampFire au démarrage")]
         public bool HideCampFireAtStart = true;
-        [Tooltip("Nombre minimum de personnages sur Cube2feu pour construire CampFire")]
-        public int MinPeopleAtFireToBuildCampFire = 2;
+        [Tooltip("Mode solo: toujours 1 personnage requis")]
+        public int MinPeopleAtFireToBuildCampFire = 1;
         [Tooltip("Rayon autour de Cube2feu pour compter les personnages")]
         public float FirePeopleCheckRadius = 1.8f;
         [Tooltip("Replacer exactement sur Cube2feu avant de tenter la construction")]
@@ -138,7 +166,9 @@ namespace StarterAssets
         [Tooltip("Objet well à afficher quand le perso arrive sur Cube2puits")]
         public GameObject WellToShow;
         [Tooltip("Nombre de rocks utilisés pour construire le puits")]
-        public int WellBuildCost = 4;
+        public int WellBuildCost = 2;
+        [Tooltip("Nombre de branches utilisees pour construire le puits")]
+        public int WellWoodCost = 0;
         [Tooltip("Nom de well si la référence directe n'est pas assignée")]
         public string WellName = "well";
         [Tooltip("Masquer well au démarrage")]
@@ -241,13 +271,22 @@ namespace StarterAssets
             {
                 _mainCamera = GameObject.FindGameObjectWithTag("MainCamera");
             }
+
+            // Important: ce bloc doit tourner avant que d'autres scripts ne desactivent ce composant.
+            ResolveHouseAReference();
+            ResolveCampFireReference();
+            ResolveWellReference();
+            ForceHideBuildablesOnStart();
+
+            _currentHunger = MaxHunger;
         }
 
         private void Start()
         {
             _cinemachineTargetYaw = CinemachineCameraTarget.transform.rotation.eulerAngles.y;
             
-            _hasAnimator = TryGetComponent(out _animator);
+            _animator = GetComponentInChildren<Animator>();
+            _hasAnimator = _animator != null;
             _controller = GetComponent<CharacterController>();
             _input = GetComponent<StarterAssetsInputs>();
             _autoTreeChopper = GetComponent<AutoTreeChopper>();
@@ -261,18 +300,7 @@ namespace StarterAssets
             ResolveHouseAReference();
             ResolveCampFireReference();
             ResolveWellReference();
-            if (HouseAToShow != null && (ForceHideBuildingsAtStart || HideHouseAAtStart || !EnableHouseBuild))
-            {
-                HouseAToShow.SetActive(false);
-            }
-            if (CampFireToShow != null && (ForceHideBuildingsAtStart || HideCampFireAtStart || !EnableCampFireBuild))
-            {
-                CampFireToShow.SetActive(false);
-            }
-            if (WellToShow != null && (ForceHideBuildingsAtStart || HideWellAtStart || !EnableWellBuild))
-            {
-                WellToShow.SetActive(false);
-            }
+            ForceHideBuildablesOnStart();
 
             _startPosition = transform.position;
             _startRotation = transform.rotation;
@@ -282,9 +310,55 @@ namespace StarterAssets
             _fallTimeoutDelta = FallTimeout;
         }
 
+        private void ForceHideBuildablesOnStart()
+        {
+            if (ForceHideBuildingsAtStart)
+            {
+                // Repart d'un etat propre au lancement Play.
+                _treesDestroyed = 0;
+                _rocksDestroyed = 0;
+                _totalTreesCollected = 0;
+                _totalRocksCollected = 0;
+            }
+
+            if ((HouseAToShow == null || !HouseAToShow.scene.IsValid()) && !string.IsNullOrWhiteSpace(HouseAName))
+            {
+                GameObject sceneHouse = GameObject.Find(HouseAName);
+                if (sceneHouse != null) HouseAToShow = sceneHouse;
+            }
+            if ((CampFireToShow == null || !CampFireToShow.scene.IsValid()) && !string.IsNullOrWhiteSpace(CampFireName))
+            {
+                GameObject sceneCampFire = GameObject.Find(CampFireName);
+                if (sceneCampFire != null) CampFireToShow = sceneCampFire;
+            }
+            if ((WellToShow == null || !WellToShow.scene.IsValid()) && !string.IsNullOrWhiteSpace(WellName))
+            {
+                GameObject sceneWell = GameObject.Find(WellName);
+                if (sceneWell != null) WellToShow = sceneWell;
+            }
+
+            if (HouseAToShow != null && (ForceHideBuildingsAtStart || HideHouseAAtStart || !EnableHouseBuild))
+            {
+                HouseAToShow.SetActive(false);
+                _houseShown = false;
+            }
+
+            if (CampFireToShow != null && (ForceHideBuildingsAtStart || HideCampFireAtStart || !EnableCampFireBuild))
+            {
+                CampFireToShow.SetActive(false);
+                _campFireShown = false;
+            }
+
+            if (WellToShow != null && (ForceHideBuildingsAtStart || HideWellAtStart || !EnableWellBuild))
+            {
+                WellToShow.SetActive(false);
+                _wellShown = false;
+            }
+        }
+
         private void Update()
         {
-            _hasAnimator = TryGetComponent(out _animator);
+            if (_animator == null) { _animator = GetComponentInChildren<Animator>(); _hasAnimator = _animator != null; }
             if (_input == null)
             {
                 _input = GetComponent<StarterAssetsInputs>();
@@ -306,6 +380,11 @@ namespace StarterAssets
                 CheckWellBuildTrigger();
             }
 
+            if (_currentHunger > 0f)
+            {
+                _currentHunger -= HungerDepletionRate * Time.deltaTime;
+            }
+
             if (_isGoingHome)
             {
                 GroundedCheck();
@@ -316,10 +395,18 @@ namespace StarterAssets
 
             if (_isReturningToStart)
             {
-                GroundedCheck();
-                JumpAndGravity();
-                MoveBackToStartPoint();
-                return;
+                // Si le joueur bouge, on annule le retour automatique
+                if (_input != null && _input.move != Vector2.zero)
+                {
+                    _isReturningToStart = false;
+                }
+                else
+                {
+                    GroundedCheck();
+                    JumpAndGravity();
+                    MoveBackToStartPoint();
+                    return;
+                }
             }
 
             JumpAndGravity();
@@ -554,6 +641,7 @@ namespace StarterAssets
         public void OnTreeDestroyedByPlayer()
         {
             _treesDestroyed++;
+            _totalTreesCollected++;
         }
 
         public void AddWood(int amount)
@@ -573,6 +661,7 @@ namespace StarterAssets
         public void OnRockDestroyedByPlayer()
         {
             _rocksDestroyed++;
+            _totalRocksCollected++;
         }
 
         public void AddRock(int amount)
@@ -587,6 +676,13 @@ namespace StarterAssets
             int removed = Mathf.Min(_rocksDestroyed, amount);
             _rocksDestroyed -= removed;
             return removed;
+        }
+
+        public void OnFishCaught()
+        {
+            _fishesCaught++;
+            _currentHunger = Mathf.Min(MaxHunger, _currentHunger + 50f);
+            Debug.Log($"[ThirdPersonController] Poisson attrapé ! Faim restaurée à {_currentHunger:F0}/{MaxHunger}.");
         }
 
         public bool TryBuildCampFireAtFireTarget(bool snapToTarget = true)
@@ -610,10 +706,7 @@ namespace StarterAssets
 
             if (snapToTarget && SnapToFireTargetOnBuild)
             {
-                Vector3 snapped = transform.position;
-                snapped.x = _fireTarget.position.x;
-                snapped.z = _fireTarget.position.z;
-                transform.position = snapped;
+                TrySnapToTargetXZ(_fireTarget.position);
             }
 
             Vector3 toTarget = _fireTarget.position - transform.position;
@@ -627,31 +720,39 @@ namespace StarterAssets
             return _campFireShown;
         }
 
-        public bool TryBuildHouseAtHomeTarget(bool snapToTarget = true)
+        public bool TryGetFireTargetPosition(out Vector3 worldPosition)
         {
-            if (!EnableHouseBuild) return false;
+            worldPosition = transform.position;
+            if (!EnableCampFireBuild) return false;
 
-            if (_homeTarget == null)
+            if (_fireTarget == null)
             {
-                GameObject homeTargetObject = GameObject.Find(HomeTargetName);
-                if (homeTargetObject != null)
+                GameObject fireTargetObject = GameObject.Find(FireTargetName);
+                if (fireTargetObject != null)
                 {
-                    _homeTarget = homeTargetObject.transform;
-                    if (HomeMarkerToHide == null)
+                    _fireTarget = fireTargetObject.transform;
+                    if (FireMarkerToHide == null)
                     {
-                        HomeMarkerToHide = homeTargetObject;
+                        FireMarkerToHide = fireTargetObject;
                     }
                 }
             }
+
+            if (_fireTarget == null) return false;
+            worldPosition = _fireTarget.position;
+            return true;
+        }
+
+        public bool TryBuildHouseAtHomeTarget(bool snapToTarget = true)
+        {
+            if (!EnableHouseBuild) return false;
+            ResolveHomeTarget();
 
             if (_homeTarget == null) return false;
 
             if (snapToTarget && SnapToHomeTargetOnArrival)
             {
-                Vector3 snapped = transform.position;
-                snapped.x = _homeTarget.position.x;
-                snapped.z = _homeTarget.position.z;
-                transform.position = snapped;
+                TrySnapToTargetXZ(_homeTarget.position);
             }
 
             Vector3 toHome = _homeTarget.position - transform.position;
@@ -663,6 +764,64 @@ namespace StarterAssets
 
             ShowHouseA();
             return _houseShown;
+        }
+
+        public bool TryGetWellTargetPosition(out Vector3 worldPosition)
+        {
+            worldPosition = transform.position;
+            if (!EnableWellBuild) return false;
+
+            if (_wellTarget == null)
+            {
+                GameObject wellTargetObject = GameObject.Find(WellTargetName);
+                if (wellTargetObject != null)
+                {
+                    _wellTarget = wellTargetObject.transform;
+                    if (WellMarkerToHide == null)
+                    {
+                        WellMarkerToHide = wellTargetObject;
+                    }
+                }
+            }
+
+            if (_wellTarget == null) return false;
+            worldPosition = _wellTarget.position;
+            return true;
+        }
+
+        public bool TryBuildWellAtWellTarget(bool snapToTarget = true)
+        {
+            if (!EnableWellBuild) return false;
+
+            if (_wellTarget == null)
+            {
+                GameObject wellTargetObject = GameObject.Find(WellTargetName);
+                if (wellTargetObject != null)
+                {
+                    _wellTarget = wellTargetObject.transform;
+                    if (WellMarkerToHide == null)
+                    {
+                        WellMarkerToHide = wellTargetObject;
+                    }
+                }
+            }
+
+            if (_wellTarget == null) return false;
+
+            if (snapToTarget)
+            {
+                TrySnapToTargetXZ(_wellTarget.position);
+            }
+
+            Vector3 toTarget = _wellTarget.position - transform.position;
+            toTarget.y = 0f;
+            if (toTarget.magnitude > WellBuildDistance)
+            {
+                return false;
+            }
+
+            ShowWell();
+            return _wellShown;
         }
 
         private void BreakRockInput()
@@ -713,22 +872,17 @@ namespace StarterAssets
                 _input = GetComponent<StarterAssetsInputs>();
             }
 
-            if (_homeTarget == null)
-            {
-                GameObject targetObject = GameObject.Find(HomeTargetName);
-                if (targetObject != null)
-                {
-                    _homeTarget = targetObject.transform;
-                    if (HomeMarkerToHide == null)
-                    {
-                        HomeMarkerToHide = targetObject;
-                    }
-                }
-            }
+            ResolveHomeTarget();
 
             if (_homeTarget == null)
             {
                 Debug.LogWarning($"[ThirdPersonController] Cible '{HomeTargetName}' introuvable.");
+                return;
+            }
+
+            if (!IsHomeTargetReachable())
+            {
+                Debug.LogWarning($"[ThirdPersonController] Cible maison trop loin pour '{name}'. Verifie HomeTargetTransform/HomeTargetName.");
                 return;
             }
 
@@ -762,14 +916,23 @@ namespace StarterAssets
             toTarget.y = 0f;
             float distance = toTarget.magnitude;
 
+            if (distance > Mathf.Max(10f, MaxAllowedHomeTargetDistance * 1.25f))
+            {
+                _isGoingHome = false;
+                if (_hasAnimator)
+                {
+                    _animator.SetFloat(_animIDSpeed, 0f);
+                    _animator.SetFloat(_animIDMotionSpeed, 0f);
+                }
+                Debug.LogWarning($"[ThirdPersonController] Deplacement maison annule pour '{name}' (distance excessive: {distance:F1}).");
+                return;
+            }
+
             if (distance <= HomeStoppingDistance)
             {
                 if (SnapToHomeTargetOnArrival)
                 {
-                    Vector3 snapped = transform.position;
-                    snapped.x = _homeTarget.position.x;
-                    snapped.z = _homeTarget.position.z;
-                    transform.position = snapped;
+                    TrySnapToTargetXZ(_homeTarget.position);
                 }
 
                 _isGoingHome = false;
@@ -810,10 +973,16 @@ namespace StarterAssets
                 Debug.LogWarning("[ThirdPersonController] Pas assez de branches pour construire House A.");
                 return;
             }
-            if (!HasEnoughPeopleAtHomeForHouse())
+
+            // Si la reference pointe vers un prefab (hors scene), on l'instancie sur la cible maison.
+            if (HouseAToShow != null && !HouseAToShow.scene.IsValid())
             {
-                Debug.Log($"[ThirdPersonController] Construction en attente: {MinPeopleAtHomeToBuildHouse} personnes minimum sur Cube2maison.");
-                return;
+                ResolveHomeTarget();
+                Vector3 spawnPos = _homeTarget != null ? _homeTarget.position : transform.position;
+                Quaternion spawnRot = HouseAToShow.transform.rotation;
+                GameObject prefabRef = HouseAToShow;
+                HouseAToShow = Instantiate(prefabRef, spawnPos, spawnRot);
+                HouseAToShow.name = prefabRef.name;
             }
 
             ResolveHouseAReference();
@@ -839,44 +1008,6 @@ namespace StarterAssets
             Debug.Log("[ThirdPersonController] House A affichée.");
         }
 
-        private bool HasEnoughPeopleAtHomeForHouse()
-        {
-            int required = Mathf.Max(1, MinPeopleAtHomeToBuildHouse);
-            if (required <= 1) return true;
-
-            if (_homeTarget == null)
-            {
-                GameObject homeTargetObject = GameObject.Find(HomeTargetName);
-                if (homeTargetObject != null)
-                {
-                    _homeTarget = homeTargetObject.transform;
-                }
-            }
-
-            if (_homeTarget == null) return false;
-
-            ThirdPersonController[] all = FindObjectsOfType<ThirdPersonController>();
-            int count = 0;
-            float radius = Mathf.Max(0.1f, HousePeopleCheckRadius);
-            for (int i = 0; i < all.Length; i++)
-            {
-                ThirdPersonController c = all[i];
-                if (c == null) continue;
-                Vector3 toHome = c.transform.position - _homeTarget.position;
-                toHome.y = 0f;
-                if (toHome.magnitude <= radius)
-                {
-                    count++;
-                    if (count >= required)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
         private void MoveBackToStartPoint()
         {
             Vector3 toStart = _startPosition - transform.position;
@@ -886,6 +1017,7 @@ namespace StarterAssets
             if (distance <= HomeStoppingDistance)
             {
                 _isReturningToStart = false;
+                _verticalVelocity = -2f;
                 transform.rotation = _startRotation;
                 if (_hasAnimator)
                 {
@@ -913,7 +1045,7 @@ namespace StarterAssets
 
         private void ResolveHouseAReference()
         {
-            if (HouseAToShow != null) return;
+            if (HouseAToShow != null && HouseAToShow.scene.IsValid()) return;
 
             Scene activeScene = SceneManager.GetActiveScene();
             GameObject[] roots = activeScene.GetRootGameObjects();
@@ -926,25 +1058,25 @@ namespace StarterAssets
                     return;
                 }
             }
+
+            // Fallback: retrouve aussi les objets inactifs de la scene.
+            Transform[] allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
+            for (int i = 0; i < allTransforms.Length; i++)
+            {
+                Transform t = allTransforms[i];
+                if (t == null) continue;
+                if (t.name != HouseAName) continue;
+                if (!t.gameObject.scene.IsValid()) continue;
+                HouseAToShow = t.gameObject;
+                return;
+            }
         }
 
         private void CheckHouseBuildTrigger()
         {
             if (_houseShown) return;
             if (_treesDestroyed < HouseBuildCost) return;
-
-            if (_homeTarget == null)
-            {
-                GameObject homeTargetObject = GameObject.Find(HomeTargetName);
-                if (homeTargetObject != null)
-                {
-                    _homeTarget = homeTargetObject.transform;
-                    if (HomeMarkerToHide == null)
-                    {
-                        HomeMarkerToHide = homeTargetObject;
-                    }
-                }
-            }
+            ResolveHomeTarget();
 
             if (_homeTarget == null) return;
 
@@ -988,6 +1120,15 @@ namespace StarterAssets
         {
             if (!EnableCampFireBuild) return;
             if (_campFireShown) return;
+            // Priorite maison: ne pas depenser le bois requis pour House A tant qu'elle n'est pas construite.
+            if (EnableHouseBuild && !_houseShown)
+            {
+                int reservedForHouse = Mathf.Max(0, HouseBuildCost);
+                if (_treesDestroyed - CampFireBuildCost < reservedForHouse)
+                {
+                    return;
+                }
+            }
             if (_treesDestroyed < CampFireBuildCost)
             {
                 Debug.LogWarning("[ThirdPersonController] Pas assez de branches pour construire CampFire.");
@@ -998,12 +1139,6 @@ namespace StarterAssets
                 Debug.LogWarning("[ThirdPersonController] Pas assez de rochers pour construire CampFire.");
                 return;
             }
-            if (!HasEnoughPeopleAtFireForCampFire())
-            {
-                Debug.Log($"[ThirdPersonController] Construction feu en attente: {MinPeopleAtFireToBuildCampFire} personnes minimum sur Cube2feu.");
-                return;
-            }
-
             ResolveCampFireReference();
             if (CampFireToShow == null)
             {
@@ -1026,47 +1161,10 @@ namespace StarterAssets
             Debug.Log("[ThirdPersonController] CampFire affiché.");
         }
 
-        private bool HasEnoughPeopleAtFireForCampFire()
-        {
-            int required = Mathf.Max(1, MinPeopleAtFireToBuildCampFire);
-            if (required <= 1) return true;
-
-            if (_fireTarget == null)
-            {
-                GameObject fireTargetObject = GameObject.Find(FireTargetName);
-                if (fireTargetObject != null)
-                {
-                    _fireTarget = fireTargetObject.transform;
-                }
-            }
-
-            if (_fireTarget == null) return false;
-
-            ThirdPersonController[] all = FindObjectsOfType<ThirdPersonController>();
-            int count = 0;
-            float radius = Mathf.Max(0.1f, FirePeopleCheckRadius);
-            for (int i = 0; i < all.Length; i++)
-            {
-                ThirdPersonController c = all[i];
-                if (c == null) continue;
-                Vector3 toFire = c.transform.position - _fireTarget.position;
-                toFire.y = 0f;
-                if (toFire.magnitude <= radius)
-                {
-                    count++;
-                    if (count >= required)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
         private void CheckWellBuildTrigger()
         {
             if (_wellShown) return;
+            if (_treesDestroyed < WellWoodCost) return;
             if (_rocksDestroyed < WellBuildCost) return;
 
             if (_wellTarget == null)
@@ -1096,10 +1194,34 @@ namespace StarterAssets
         {
             if (!EnableWellBuild) return;
             if (_wellShown) return;
+            if (_treesDestroyed < WellWoodCost)
+            {
+                Debug.LogWarning("[ThirdPersonController] Pas assez de branches pour construire le puits.");
+                return;
+            }
             if (_rocksDestroyed < WellBuildCost)
             {
                 Debug.LogWarning("[ThirdPersonController] Pas assez de rocks pour construire le puits.");
                 return;
+            }
+
+            // Si la reference pointe vers un prefab (hors scene), on l'instancie sur la cible puits.
+            if (WellToShow != null && !WellToShow.scene.IsValid())
+            {
+                if (_wellTarget == null)
+                {
+                    GameObject wellTargetObject = GameObject.Find(WellTargetName);
+                    if (wellTargetObject != null)
+                    {
+                        _wellTarget = wellTargetObject.transform;
+                    }
+                }
+
+                Vector3 spawnPos = _wellTarget != null ? _wellTarget.position : transform.position;
+                Quaternion spawnRot = WellToShow.transform.rotation;
+                GameObject prefabRef = WellToShow;
+                WellToShow = Instantiate(prefabRef, spawnPos, spawnRot);
+                WellToShow.name = prefabRef.name;
             }
 
             ResolveWellReference();
@@ -1118,6 +1240,7 @@ namespace StarterAssets
             {
                 WellMarkerToHide.SetActive(false);
             }
+            _treesDestroyed = Mathf.Max(0, _treesDestroyed - WellWoodCost);
             _rocksDestroyed = Mathf.Max(0, _rocksDestroyed - WellBuildCost);
             _wellShown = true;
             Debug.Log("[ThirdPersonController] Puits affiché.");
@@ -1125,7 +1248,7 @@ namespace StarterAssets
 
         private void ResolveWellReference()
         {
-            if (WellToShow != null) return;
+            if (WellToShow != null && WellToShow.scene.IsValid()) return;
 
             Scene activeScene = SceneManager.GetActiveScene();
             GameObject[] roots = activeScene.GetRootGameObjects();
@@ -1137,6 +1260,18 @@ namespace StarterAssets
                     WellToShow = found.gameObject;
                     return;
                 }
+            }
+
+            // Fallback: retrouve aussi les objets inactifs de la scene.
+            Transform[] allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
+            for (int i = 0; i < allTransforms.Length; i++)
+            {
+                Transform t = allTransforms[i];
+                if (t == null) continue;
+                if (t.name != WellName) continue;
+                if (!t.gameObject.scene.IsValid()) continue;
+                WellToShow = t.gameObject;
+                return;
             }
         }
 
@@ -1155,6 +1290,66 @@ namespace StarterAssets
                     return;
                 }
             }
+        }
+
+        private void ResolveHomeTarget()
+        {
+            if (HomeTargetTransform != null)
+            {
+                _homeTarget = HomeTargetTransform;
+                if (HomeMarkerToHide == null)
+                {
+                    HomeMarkerToHide = HomeTargetTransform.gameObject;
+                }
+                return;
+            }
+
+            if (_homeTarget != null) return;
+
+            GameObject homeTargetObject = GameObject.Find(HomeTargetName);
+            if (homeTargetObject != null)
+            {
+                _homeTarget = homeTargetObject.transform;
+                if (HomeMarkerToHide == null)
+                {
+                    HomeMarkerToHide = homeTargetObject;
+                }
+            }
+        }
+
+        private bool IsHomeTargetReachable()
+        {
+            if (_homeTarget == null) return false;
+            if (float.IsNaN(_homeTarget.position.x) || float.IsNaN(_homeTarget.position.y) || float.IsNaN(_homeTarget.position.z)) return false;
+            if (float.IsInfinity(_homeTarget.position.x) || float.IsInfinity(_homeTarget.position.y) || float.IsInfinity(_homeTarget.position.z)) return false;
+
+            Vector3 from = transform.position;
+            Vector3 to = _homeTarget.position;
+            from.y = 0f;
+            to.y = 0f;
+            return Vector3.Distance(from, to) <= Mathf.Max(10f, MaxAllowedHomeTargetDistance);
+        }
+
+        private bool TrySnapToTargetXZ(Vector3 targetPosition)
+        {
+            Vector3 current = transform.position;
+            Vector3 a = current;
+            Vector3 b = targetPosition;
+            a.y = 0f;
+            b.y = 0f;
+            float distance = Vector3.Distance(a, b);
+            float safeMaxSnap = Mathf.Max(2f, Mathf.Min(MaxSnapDistance, 12f));
+            if (distance > safeMaxSnap)
+            {
+                Debug.LogWarning($"[ThirdPersonController] Snap refuse pour '{name}' (distance {distance:F1} > limite {safeMaxSnap:F1}).");
+                return false;
+            }
+
+            Vector3 snapped = current;
+            snapped.x = targetPosition.x;
+            snapped.z = targetPosition.z;
+            transform.position = snapped;
+            return true;
         }
 
         private Transform FindChildRecursiveByName(Transform root, string targetName)

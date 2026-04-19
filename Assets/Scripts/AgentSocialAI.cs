@@ -15,15 +15,26 @@ public class AgentSocialAI : MonoBehaviour
     public bool autoFindPartner = true;
     public float allyDistance = 8f;
     public float allyConfirmDuration = 2f;
+    [Tooltip("Une fois allies, ils le restent pour eviter les oscillations de priorite IA.")]
+    public bool keepAllianceOnceConfirmed = true;
 
     [Header("Debug")]
     [SerializeField] private SocialState _state = SocialState.Alone;
+    [SerializeField] private bool _allianceLocked;
 
     private float _allyTimer;
 
     public SocialState CurrentState => _state;
     public bool IsAllied => _state == SocialState.Allies || _state == SocialState.Friends;
     public bool IsFriend => _state == SocialState.Friends;
+
+    private void Awake()
+    {
+        if (partner != null)
+        {
+            autoFindPartner = false;
+        }
+    }
 
     private void Update()
     {
@@ -38,6 +49,13 @@ public class AgentSocialAI : MonoBehaviour
         {
             _allyTimer = 0f;
             _state = SocialState.Alone;
+            _allianceLocked = false;
+            return;
+        }
+
+        if (keepAllianceOnceConfirmed && _allianceLocked)
+        {
+            _state = SocialState.Allies;
             return;
         }
 
@@ -45,23 +63,39 @@ public class AgentSocialAI : MonoBehaviour
         if (distance <= allyDistance)
         {
             _allyTimer += Time.deltaTime;
-            _state = _allyTimer >= allyConfirmDuration ? SocialState.Allies : SocialState.Approaching;
+            if (_allyTimer >= allyConfirmDuration)
+            {
+                _state = SocialState.Allies;
+                if (keepAllianceOnceConfirmed) _allianceLocked = true;
+            }
+            else
+            {
+                _state = SocialState.Approaching;
+            }
         }
         else
         {
-            _allyTimer = 0f;
-            _state = SocialState.Alone;
+            if (!keepAllianceOnceConfirmed || !_allianceLocked)
+            {
+                _allyTimer = 0f;
+                _state = SocialState.Alone;
+            }
+            else
+            {
+                _state = SocialState.Allies;
+            }
         }
     }
 
     public void BecomeFriends()
     {
         _state = SocialState.Friends;
+        _allianceLocked = true;
     }
 
     private AgentSocialAI FindNearestPartner()
     {
-        AgentSocialAI[] all = FindObjectsOfType<AgentSocialAI>();
+        AgentSocialAI[] all = FindObjectsByType<AgentSocialAI>(FindObjectsSortMode.None);
         AgentSocialAI nearest = null;
         float best = float.MaxValue;
 

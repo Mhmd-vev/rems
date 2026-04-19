@@ -67,5 +67,5 @@
         "*.sln": "*.csproj",
         "*.slnx": "*.csproj"
     },
-    "dotnet.defaultSolution": "rems.slnx"
+    "dotnet.defaultSolution": "rems - Copie.slnx"
 }
